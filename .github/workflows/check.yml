@@ -1,0 +1,53 @@
+# Fast configuration check: parses the build for every machine and makes sure
+# the image's dependency graph is valid and BusyBox-free. Compiles nothing,
+# so it finishes in minutes on a standard GitHub runner.
+
+name: Check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parse:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [genericx86-64, qemux86-64, qemuarm64]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Yocto host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential chrpath cpio debianutils diffstat file gawk gcc git \
+            iputils-ping libacl1 liblz4-tool locales python3 python3-git \
+            python3-jinja2 python3-pexpect python3-subunit socat texinfo unzip \
+            wget xz-utils zstd
+
+      # Ubuntu 24.04+ blocks unprivileged user namespaces, which BitBake needs.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install kas
+        run: pipx install kas
+
+      - name: Parse and check dependencies
+        env:
+          KAS_MACHINE: ${{ matrix.machine }}
+        run: |
+          kas shell kas/build.yml -c '
+            set -e
+            bitbake -g base-image
+            if grep -qx busybox pn-buildlist; then
+              echo "::error::BusyBox is in the dependency graph"; exit 1
+            fi
+            echo "Recipes in build: $(wc -l < pn-buildlist)"
+          '

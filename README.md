@@ -25,6 +25,7 @@ BitBake. It doesn't use the Poky distro. The only other layer is
 ## Layout
 
 ```
+.github/workflows/      example CI: config check + full image build
 kas/
   build.yml             base config: layers, distro, machine, image
   dev.yml               overlay: passwordless root (testing only)
@@ -53,6 +54,16 @@ sudo apt install build-essential chrpath cpio debianutils diffstat file gawk \
   gcc git iputils-ping libacl1 locales python3 python3-git python3-jinja2 \
   python3-pexpect python3-pip python3-subunit socat texinfo unzip wget xz-utils \
   zstd liblz4-tool python3-venv
+```
+
+On Ubuntu 24.04 and later, allow the unprivileged user namespaces BitBake
+uses:
+
+```sh
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+# make it permanent:
+echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | \
+  sudo tee /etc/sysctl.d/60-bitbake-userns.conf
 ```
 
 Install [kas](https://kas.readthedocs.io), the build-config tool:
@@ -141,6 +152,20 @@ commits for a release, run:
 ```sh
 kas dump --lock --inplace kas/build.yml
 ```
+
+## Continuous integration
+
+Two example GitHub Actions workflows are in `.github/workflows/`:
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `check.yml` | every push and pull request | Parses the build for each machine and fails if the dependency graph is broken or contains BusyBox. Takes minutes. |
+| `build-image.yml` | manually (Actions tab → *Build image*) and on `v*` tags | Full build. Caches downloads and shared state between runs, uploads the compressed disk image, and creates a GitHub Release for tags. |
+
+GitHub's standard runners are tight for a full Yocto build: about 14 GB of
+free disk before the workflow's cleanup step, and a 6-hour limit. The first
+run may not finish. Later runs resume from the saved cache. For reliable
+builds, point `runs-on` at a self-hosted runner with 100+ GB of disk.
 
 ## What's actually in the image
 

@@ -1,0 +1,115 @@
+# Full image build. Runs on demand (Actions tab -> Build image -> Run workflow)
+# and on version tags (v*), which also publish the image as a GitHub Release.
+#
+# GitHub-hosted runners are tight for Yocto (about 14 GB free disk before the
+# cleanup step below, 4 CPUs, 6-hour job limit). The first build relies on the
+# Yocto sstate mirror plus the cache saved by earlier runs; if it still runs
+# out of time or space, use a self-hosted runner (100+ GB disk, 8+ cores) by
+# changing `runs-on`, e.g. `runs-on: [self-hosted, linux, x64]`.
+
+name: Build image
+
+on:
+  workflow_dispatch:
+    inputs:
+      machine:
+        description: Target machine
+        default: genericx86-64
+        type: choice
+        options: [genericx86-64, qemux86-64, qemuarm64]
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # needed to create releases on tags
+
+env:
+  KAS_MACHINE: ${{ inputs.machine || 'genericx86-64' }}
+  # kas passes these through to BitBake; kept outside build/ so they can be cached.
+  DL_DIR: ${{ github.workspace }}/downloads
+  SSTATE_DIR: ${{ github.workspace }}/sstate-cache
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      # Remove preinstalled toolchains Yocto doesn't need (frees ~30 GB).
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Install Yocto host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential chrpath cpio debianutils diffstat file gawk gcc git \
+            iputils-ping libacl1 liblz4-tool locales python3 python3-git \
+            python3-jinja2 python3-pexpect python3-subunit socat texinfo unzip \
+            wget xz-utils zstd
+
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install kas
+        run: pipx install kas
+
+      # Each run saves a new cache entry; the newest matching one is restored.
+      - name: Restore download and shared-state cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            downloads
+            sstate-cache
+          key: yocto-${{ env.KAS_MACHINE }}-${{ hashFiles('kas/**', 'meta-distro/**') }}-${{ github.run_id }}
+          restore-keys: |
+            yocto-${{ env.KAS_MACHINE }}-${{ hashFiles('kas/**', 'meta-distro/**') }}-
+            yocto-${{ env.KAS_MACHINE }}-
+
+      - name: Build
+        run: kas build kas/build.yml
+
+      # Saved even when the build fails, so the next run resumes further along.
+      - name: Save download and shared-state cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            downloads
+            sstate-cache
+          key: yocto-${{ env.KAS_MACHINE }}-${{ hashFiles('kas/**', 'meta-distro/**') }}-${{ github.run_id }}
+
+      - name: Collect image
+        id: image
+        run: |
+          deploy=build/tmp/deploy/images/${KAS_MACHINE}
+          mkdir -p out
+          cp -L ${deploy}/base-image-${KAS_MACHINE}.rootfs.wic.zst out/ 2>/dev/null || \
+            zstd -T0 -19 -o out/base-image-${KAS_MACHINE}.rootfs.wic.zst \
+                 ${deploy}/base-image-${KAS_MACHINE}.rootfs.wic
+          cp -L ${deploy}/base-image-${KAS_MACHINE}.rootfs.wic.bmap out/ 2>/dev/null || true
+          cp -L ${deploy}/base-image-${KAS_MACHINE}.rootfs.manifest out/
+          (cd out && sha256sum * > SHA256SUMS)
+          ls -lh out
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-image-${{ env.KAS_MACHINE }}
+          path: out/
+          retention-days: 14
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" out/* \
+            --title "${GITHUB_REF_NAME}" \
+            --notes "Disk image for ${KAS_MACHINE}. Write it with: zstd -d base-image-*.wic.zst && sudo dd if=base-image-${KAS_MACHINE}.rootfs.wic of=/dev/sdX bs=4M conv=fsync"
