@@ -1,0 +1,7 @@
+# kas checkouts and build output
+/build/
+/bitbake/
+/openembedded-core/
+/meta-yocto/
+/downloads/
+/sstate-cache/

@@ -1,0 +1,12 @@
+# Disk layout: GPT, UEFI boot through GRUB.
+#
+#   p1  EFI system partition (vfat): GRUB-EFI, grub.cfg, kernel
+#   p2  root filesystem (ext4)
+#
+# The bootimg_efi plugin writes grub.cfg itself, with root=PARTUUID=<p2>
+# and the kernel arguments from --append below.
+
+bootloader --ptable gpt --timeout=3 --append="rootwait console=ttyS0,115200 console=tty0"
+
+part /boot --source bootimg_efi --sourceparams="loader=grub-efi" --label boot --active --align 1024 --use-uuid
+part /     --source rootfs --fstype=ext4 --label root --align 1024 --use-uuid

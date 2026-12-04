@@ -1,0 +1,13 @@
+# Development overlay: passwordless root on console and SSH.
+# NEVER ship an image built with this file.
+#
+#   kas build kas/build.yml:kas/dev.yml
+
+header:
+  version: 14
+
+local_conf_header:
+  dev: |
+    EXTRA_IMAGE_FEATURES += "allow-empty-password empty-root-password \
+                             allow-root-login serial-autologin-root \
+                             post-install-logging"

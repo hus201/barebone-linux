@@ -1,0 +1,60 @@
+# Distribution build configuration (kas: https://kas.readthedocs.io)
+#
+#   kas build kas/build.yml                 # genericx86-64 (default)
+#   kas build kas/build.yml:kas/dev.yml     # + passwordless root for testing
+#
+# Build for another machine without editing any file:
+#   KAS_MACHINE=qemux86-64 kas build kas/build.yml
+#   KAS_MACHINE=genericarm64 kas build kas/build.yml
+#
+# Pin exact revisions for a release with:  kas dump --lock kas/build.yml
+
+header:
+  version: 14
+
+distro: distro
+# Generic 64-bit x86 PC/server/VM with UEFI, from meta-yocto-bsp.
+machine: genericx86-64
+target: base-image
+
+repos:
+  # Whatever repository this file is in (no url = never cloned).
+  local:
+    layers:
+      meta-distro:
+
+  # BitBake must sit next to openembedded-core (oe-init-build-env looks there).
+  bitbake:
+    url: https://git.openembedded.org/bitbake
+    branch: "2.18"
+    layers:
+      .: excluded
+
+  openembedded-core:
+    url: https://git.openembedded.org/openembedded-core
+    branch: wrynose
+    layers:
+      meta:
+
+  # Only the hardware layer (generic PC/ARM machines) - not the Poky distro.
+  meta-yocto:
+    url: https://git.yoctoproject.org/meta-yocto
+    branch: wrynose
+    layers:
+      meta-yocto-bsp:
+
+local_conf_header:
+  base: |
+    # Download prebuilt pieces from the Yocto Project's public mirror instead
+    # of compiling them when they match exactly (shared state + hash
+    # equivalence). Anything without a match is still built locally.
+    SSTATE_MIRRORS ?= "file://.* https://sstate.yoctoproject.org/all/PATH;downloadfilename=PATH"
+    BB_HASHSERVE_UPSTREAM = "wss://hashserv.yoctoproject.org/ws"
+
+    # Uncomment to keep downloads and shared state outside the build dir
+    # so they survive `rm -rf build` and can be shared between builds:
+    # DL_DIR = "${TOPDIR}/../downloads"
+    # SSTATE_DIR = "${TOPDIR}/../sstate-cache"
+
+    # Delete each recipe's temporary work files once it is built (saves disk).
+    INHERIT += "rm_work"
